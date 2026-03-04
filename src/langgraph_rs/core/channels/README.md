@@ -45,6 +45,19 @@ This folder implements channel semantics used by the runtime superstep engine.
 - Overrides checkpoint to persist internal list state.
 - Includes unit test for array flattening behavior.
 
+### `any_value.rs`
+- `AnyValue`: stores the latest value and clears on empty updates.
+- Supports permissive multi-update semantics where the last value wins.
+
+### `untracked_value.rs`
+- `UntrackedValue`: stores transient values that are never checkpointed.
+- Supports `guard=true|false` mode to enforce one update per step when needed.
+
+### `binop.rs`
+- `BinaryOperatorAggregate`: applies a reducer to aggregate updates.
+- Supports overwrite packets with canonical marker `{"__overwrite__": ...}`.
+- Includes built-in numeric-add reducer and custom reducer constructor support.
+
 ### `barrier.rs`
 - `NamedBarrierValue`: fan-in gate; available only when all named inputs are seen.
 - `NamedBarrierValueAfterFinish`: same fan-in gate plus explicit `finish()` gating.
@@ -56,8 +69,12 @@ This folder implements channel semantics used by the runtime superstep engine.
   - `LastValueAfterFinish`
   - `EphemeralValue`
   - `Topic`
+  - `AnyValue`
+  - `UntrackedValue`
+  - `BinaryOperatorAggregate`
   - `NamedBarrierValue`
   - `NamedBarrierValueAfterFinish`
-- Planned next additions:
-  - `BinaryOperatorAggregate`
-  - `UntrackedValue`/`AnyValue`-style channels (as needed by scheduler/runtime parity)
+- Runtime persistence note:
+  - `UntrackedValue` writes are filtered from persisted pending writes.
+  - `SendPacket` payloads persisted via tasks-channel writes are sanitized to remove top-level
+    keys mapped to `UntrackedValue` channels.

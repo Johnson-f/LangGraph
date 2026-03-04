@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use super::{ChannelWrite, NodeName};
@@ -8,6 +8,7 @@ use super::{ChannelWrite, NodeName};
 pub enum CommandGraph {
     #[default]
     Current,
+    #[serde(alias = "__parent__")]
     Parent,
 }
 
@@ -62,7 +63,11 @@ pub struct Command {
     pub update: Option<CommandUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_goto_targets"
+    )]
     pub goto: Vec<GotoTarget>,
 }
 
@@ -96,5 +101,86 @@ impl Command {
             .clone()
             .map(CommandUpdate::into_writes)
             .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum OneOrMany<T> {
+    Many(Vec<T>),
+    One(T),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum GotoSerde {
+    Tagged(GotoTarget),
+    Node(NodeName),
+    Send(SendPacket),
+}
+
+impl From<GotoSerde> for GotoTarget {
+    fn from(value: GotoSerde) -> Self {
+        match value {
+            GotoSerde::Tagged(target) => target,
+            GotoSerde::Node(node_name) => GotoTarget::Node(node_name),
+            GotoSerde::Send(packet) => GotoTarget::Send(packet),
+        }
+    }
+}
+
+fn deserialize_goto_targets<'de, D>(deserializer: D) -> Result<Vec<GotoTarget>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let targets = Option::<OneOrMany<GotoSerde>>::deserialize(deserializer)?;
+    Ok(match targets {
+        None => Vec::new(),
+        Some(OneOrMany::One(target)) => vec![target.into()],
+        Some(OneOrMany::Many(targets)) => targets.into_iter().map(Into::into).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::langgraph_rs::core::types::{Command, CommandGraph, GotoTarget};
+
+    #[test]
+    fn deserializes_python_parent_graph_alias() {
+        let command: Command = serde_json::from_value(json!({
+            "graph": "__parent__",
+            "update": {"input": "hi"}
+        }))
+        .unwrap();
+
+        assert_eq!(command.graph, CommandGraph::Parent);
+    }
+
+    #[test]
+    fn deserializes_single_goto_shape() {
+        let command: Command = serde_json::from_value(json!({
+            "goto": "worker"
+        }))
+        .unwrap();
+
+        assert_eq!(command.goto.len(), 1);
+        assert!(matches!(&command.goto[0], GotoTarget::Node(name) if name == "worker"));
+    }
+
+    #[test]
+    fn deserializes_list_goto_shape() {
+        let command: Command = serde_json::from_value(json!({
+            "goto": [
+                "worker",
+                {"node": "other", "arg": {"k": 1}}
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(command.goto.len(), 2);
+        assert!(matches!(&command.goto[0], GotoTarget::Node(name) if name == "worker"));
+        assert!(matches!(&command.goto[1], GotoTarget::Send(packet) if packet.node == "other"));
     }
 }

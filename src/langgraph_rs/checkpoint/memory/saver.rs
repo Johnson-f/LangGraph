@@ -9,7 +9,8 @@ use crate::langgraph_rs::{
     checkpoint::base::{
         ChannelVersions, Checkpoint, CheckpointConfig, CheckpointError, CheckpointMetadata,
         CheckpointSaver, CheckpointSource, CheckpointTuple, ListCheckpointsQuery, PendingWrite,
-        PruneStrategy, get_serializable_checkpoint_metadata, write_idx_for_channel,
+        PruneStrategy, get_serializable_checkpoint_metadata, normalize_checkpoint_for_read,
+        project_checkpoint_for_storage, write_idx_for_channel,
     },
     core::types::{ChannelName, TaskId},
 };
@@ -91,19 +92,21 @@ impl CheckpointSaver for InMemorySaver {
             .map(|writes| writes.values().cloned().collect::<Vec<_>>())
             .filter(|writes| !writes.is_empty());
 
+        let checkpoint = normalize_checkpoint_for_read(stored.checkpoint.clone(), config)?;
+        let mut tuple_config = config.clone();
+        tuple_config.checkpoint_id = Some(checkpoint_id.clone());
+
         Ok(Some(CheckpointTuple {
-            config: CheckpointConfig::new(config.thread_id.clone())
-                .with_namespace(config.checkpoint_ns.clone())
-                .with_checkpoint_id(checkpoint_id),
-            checkpoint: stored.checkpoint.clone(),
+            config: tuple_config,
+            checkpoint,
             metadata: stored.metadata.clone(),
             parent_config: stored
                 .parent_checkpoint_id
                 .as_ref()
                 .map(|parent_checkpoint_id| {
-                    CheckpointConfig::new(config.thread_id.clone())
-                        .with_namespace(config.checkpoint_ns.clone())
-                        .with_checkpoint_id(parent_checkpoint_id.clone())
+                    let mut parent = config.clone();
+                    parent.checkpoint_id = Some(parent_checkpoint_id.clone());
+                    parent
                 }),
             pending_writes,
         }))
@@ -168,17 +171,26 @@ impl CheckpointSaver for InMemorySaver {
                         .map(|writes| writes.values().cloned().collect::<Vec<_>>())
                         .filter(|writes| !writes.is_empty());
 
-                    tuples.push(CheckpointTuple {
-                        config: CheckpointConfig::new(thread_id.clone())
+                    let mut tuple_config = query.config.clone().unwrap_or_else(|| {
+                        CheckpointConfig::new(thread_id.clone())
                             .with_namespace(checkpoint_ns.clone())
-                            .with_checkpoint_id(checkpoint_id.clone()),
-                        checkpoint: stored.checkpoint.clone(),
+                    });
+                    tuple_config.thread_id = thread_id.clone();
+                    tuple_config.checkpoint_ns = checkpoint_ns.clone();
+                    tuple_config.checkpoint_id = Some(checkpoint_id.clone());
+                    let checkpoint =
+                        normalize_checkpoint_for_read(stored.checkpoint.clone(), &tuple_config)?;
+
+                    tuples.push(CheckpointTuple {
+                        config: tuple_config,
+                        checkpoint,
                         metadata: stored.metadata.clone(),
                         parent_config: stored.parent_checkpoint_id.as_ref().map(
                             |parent_checkpoint_id| {
-                                CheckpointConfig::new(thread_id.clone())
-                                    .with_namespace(checkpoint_ns.clone())
-                                    .with_checkpoint_id(parent_checkpoint_id.clone())
+                                let mut parent = CheckpointConfig::new(thread_id.clone())
+                                    .with_namespace(checkpoint_ns.clone());
+                                parent.checkpoint_id = Some(parent_checkpoint_id.clone());
+                                parent
                             },
                         ),
                         pending_writes,
@@ -208,10 +220,10 @@ impl CheckpointSaver for InMemorySaver {
         let thread_id = config.thread_id.clone();
         let checkpoint_ns = config.checkpoint_ns.clone();
         let parent_checkpoint_id = config.checkpoint_id.clone();
+        let mut checkpoint = project_checkpoint_for_storage(checkpoint, config);
         let checkpoint_id = checkpoint.id.clone();
-        let metadata = get_serializable_checkpoint_metadata(&metadata);
+        let metadata = get_serializable_checkpoint_metadata(config, &metadata);
 
-        let mut checkpoint = checkpoint;
         for (channel_name, version) in new_versions {
             checkpoint.channel_versions.insert(channel_name, version);
         }
@@ -232,9 +244,11 @@ impl CheckpointSaver for InMemorySaver {
                 },
             );
 
-        Ok(CheckpointConfig::new(thread_id)
-            .with_namespace(checkpoint_ns)
-            .with_checkpoint_id(checkpoint_id))
+        let mut next_config = config.clone();
+        next_config.thread_id = thread_id;
+        next_config.checkpoint_ns = checkpoint_ns;
+        next_config.checkpoint_id = Some(checkpoint_id);
+        Ok(next_config)
     }
 
     fn put_writes(

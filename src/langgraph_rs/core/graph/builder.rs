@@ -79,6 +79,21 @@ impl GraphBuilder {
         Ok(self)
     }
 
+    pub fn set_node_input_channels(
+        &mut self,
+        node_name: impl AsRef<str>,
+        input_channels: impl IntoIterator<Item = ChannelName>,
+    ) -> Result<&mut Self, GraphError> {
+        let node_name = node_name.as_ref();
+        self.ensure_node_exists(node_name)?;
+        let node = self
+            .nodes
+            .get_mut(node_name)
+            .ok_or_else(|| GraphError::unknown_node(node_name))?;
+        node.input_channels = Some(input_channels.into_iter().collect());
+        Ok(self)
+    }
+
     pub fn add_edge(
         &mut self,
         from_node: impl AsRef<str>,

@@ -30,13 +30,25 @@ execution, checkpointing, and adapters.
   - `CommandUpdate`
   - `Command`
 - Contains helper conversion from command updates into `Vec<ChannelWrite>`.
+- Accepts Python-compatible deserialize shapes for:
+  - `graph="__parent__"` alias
+  - single `goto` object or list `goto`
 - This is the primary control/write envelope emitted by nodes.
 
 ### `interrupt.rs`
 - Interrupt payload contracts:
   - `InterruptId`
   - `Interrupt`
+- Stable namespace-hash helper:
+  - `interrupt_id_from_namespace`
 - Holds resumable pause data surfaced to clients and persisted in checkpoints.
+
+### `overwrite.rs`
+- Overwrite marker contracts:
+  - `OVERWRITE_MARKER`
+  - `Overwrite`
+  - overwrite detection helpers
+- Used by aggregate channels to bypass reducer logic with explicit replacement values.
 
 ### `task.rs`
 - Task identity and deterministic task path representation:
@@ -61,6 +73,10 @@ execution, checkpointing, and adapters.
   - `NodeExecutionError`
 - This is the adapter integration point: every adapter should produce
   `NodeExecutionResult` and `NodeExecutionError`.
+- `NodeExecutionResult` also carries control/stream payloads used by state graph parity:
+  - `command` (for `goto` / `send` routing)
+  - `custom_events`
+  - `message_events`
 
 ## How Other Modules Should Use This Folder
 - `core/scheduler`: consumes `ChannelWrite`, `TaskDescriptor`, `Command`.

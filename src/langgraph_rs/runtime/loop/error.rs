@@ -5,7 +5,7 @@ use crate::langgraph_rs::{
     core::{
         channels::ChannelError,
         scheduler::SchedulerError,
-        types::{NodeExecutionError, NodeExecutionErrorKind},
+        types::{Command, NodeExecutionError, NodeExecutionErrorKind},
     },
     runtime::runner::RunnerError,
 };
@@ -20,6 +20,18 @@ pub enum LoopError {
     Channel(#[from] ChannelError),
     #[error("runner error: {0}")]
     Runner(#[from] RunnerError),
+    #[error("parent command bubbled from task '{task_id}' in node '{node}'")]
+    ParentCommand {
+        task_id: String,
+        node: String,
+        command: Command,
+    },
+    #[error("received no input")]
+    EmptyInput,
+    #[error("there is no parent graph")]
+    InvalidCommandGraph,
+    #[error("invalid resume usage: {message}")]
+    InvalidResumeUsage { message: String },
     #[error("missing schedule spec for node '{node}'")]
     MissingNodeSpec { node: String },
     #[error("task execution failed for task '{task_id}' in node '{node}' ({kind:?}): {message}")]

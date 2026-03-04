@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::langgraph_rs::core::types::NodeExecutionErrorKind;
+use crate::langgraph_rs::core::types::{Command, NodeExecutionErrorKind};
 
 #[derive(Debug, Error)]
 pub enum RunnerError {
@@ -13,5 +13,11 @@ pub enum RunnerError {
         attempts: u32,
         kind: NodeExecutionErrorKind,
         message: String,
+    },
+    #[error("parent command bubbled from task '{task_id}' in node '{node}'")]
+    ParentCommand {
+        task_id: String,
+        node: String,
+        command: Command,
     },
 }

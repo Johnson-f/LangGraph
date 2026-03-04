@@ -6,7 +6,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::langgraph_rs::core::types::{ChannelWrite, NodeExecutionResult, SendPacket};
+use crate::langgraph_rs::core::{
+    constants::{RESUME, START, TASKS},
+    types::{ChannelWrite, CommandGraph, GotoTarget, NodeExecutionResult, SendPacket},
+};
 
 use super::CacheError;
 
@@ -84,7 +87,14 @@ impl CacheItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NodeResultCacheEnvelope {
+pub struct TaskWritesCacheEnvelope {
+    pub writes: Vec<ChannelWrite>,
+}
+
+pub type NodeResultCacheEnvelope = TaskWritesCacheEnvelope;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LegacyNodeResultCacheEnvelope {
     pub writes: Vec<ChannelWrite>,
     pub sends: Vec<SendPacket>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,7 +103,7 @@ pub struct NodeResultCacheEnvelope {
     pub custom_events: Vec<Value>,
 }
 
-impl From<NodeExecutionResult> for NodeResultCacheEnvelope {
+impl From<NodeExecutionResult> for LegacyNodeResultCacheEnvelope {
     fn from(result: NodeExecutionResult) -> Self {
         Self {
             writes: result.writes,
@@ -104,35 +114,87 @@ impl From<NodeExecutionResult> for NodeResultCacheEnvelope {
     }
 }
 
-impl From<NodeResultCacheEnvelope> for NodeExecutionResult {
-    fn from(envelope: NodeResultCacheEnvelope) -> Self {
+impl From<LegacyNodeResultCacheEnvelope> for NodeExecutionResult {
+    fn from(envelope: LegacyNodeResultCacheEnvelope) -> Self {
         NodeExecutionResult {
             writes: envelope.writes,
             sends: envelope.sends,
             return_value: envelope.return_value,
             custom_events: envelope.custom_events,
+            message_events: Vec::new(),
+            command: None,
         }
     }
 }
 
 pub fn node_result_to_cache_value(result: &NodeExecutionResult) -> Value {
-    let envelope = NodeResultCacheEnvelope {
-        writes: result.writes.clone(),
-        sends: result.sends.clone(),
-        return_value: result.return_value.clone(),
-        custom_events: result.custom_events.clone(),
+    let envelope = TaskWritesCacheEnvelope {
+        writes: result_to_writes(result),
     };
     serde_json::to_value(envelope).unwrap_or_else(|_| serde_json::json!({}))
 }
 
 pub fn cache_value_to_node_result(value: &Value) -> Result<NodeExecutionResult, CacheError> {
-    let envelope: NodeResultCacheEnvelope =
+    if let Ok(envelope) = serde_json::from_value::<TaskWritesCacheEnvelope>(value.clone()) {
+        return Ok(NodeExecutionResult {
+            writes: envelope.writes,
+            sends: Vec::new(),
+            return_value: None,
+            custom_events: Vec::new(),
+            message_events: Vec::new(),
+            command: None,
+        });
+    }
+
+    let envelope: LegacyNodeResultCacheEnvelope =
         serde_json::from_value(value.clone()).map_err(|err| {
-            CacheError::serialization(format!(
-                "failed to decode node-result cache envelope: {err}"
-            ))
+            CacheError::serialization(format!("failed to decode task-write cache envelope: {err}"))
         })?;
-    Ok(envelope.into())
+    let legacy = NodeExecutionResult::from(envelope);
+    Ok(NodeExecutionResult {
+        writes: result_to_writes(&legacy),
+        sends: Vec::new(),
+        return_value: None,
+        custom_events: Vec::new(),
+        message_events: Vec::new(),
+        command: None,
+    })
+}
+
+fn result_to_writes(result: &NodeExecutionResult) -> Vec<ChannelWrite> {
+    let mut writes = result.writes.clone();
+    for send in &result.sends {
+        let value = serde_json::to_value(send).unwrap_or(Value::Null);
+        writes.push(ChannelWrite::new(TASKS, value));
+    }
+    if let Some(return_value) = &result.return_value {
+        writes.push(ChannelWrite::new("__return__", return_value.clone()));
+    }
+    if let Some(command) = &result.command {
+        if command.graph != CommandGraph::Parent {
+            for goto in &command.goto {
+                match goto {
+                    GotoTarget::Send(packet) => {
+                        let value = serde_json::to_value(packet).unwrap_or(Value::Null);
+                        writes.push(ChannelWrite::new(TASKS, value));
+                    }
+                    GotoTarget::Node(node) => {
+                        writes.push(ChannelWrite::new(
+                            format!("branch:to:{node}"),
+                            Value::String(START.to_owned()),
+                        ));
+                    }
+                }
+            }
+            if let Some(resume) = &command.resume {
+                writes.push(ChannelWrite::new(RESUME, resume.clone()));
+            }
+            if let Some(update) = &command.update {
+                writes.extend(update.clone().into_writes());
+            }
+        }
+    }
+    writes
 }
 
 pub fn namespace_matches_prefix(namespace: &[String], prefix: &[String]) -> bool {
@@ -186,8 +248,20 @@ mod tests {
         let value = node_result_to_cache_value(&result);
         let restored = cache_value_to_node_result(&value).unwrap();
 
-        assert_eq!(restored.writes.len(), 1);
-        assert_eq!(restored.return_value, Some(json!({"ok": true})));
+        assert_eq!(restored.writes.len(), 2);
+        assert!(
+            restored
+                .writes
+                .iter()
+                .any(|write| write.channel == "messages" && write.value == json!("hello"))
+        );
+        assert!(
+            restored
+                .writes
+                .iter()
+                .any(|write| write.channel == "__return__" && write.value == json!({"ok": true}))
+        );
+        assert_eq!(restored.return_value, None);
     }
 
     #[test]

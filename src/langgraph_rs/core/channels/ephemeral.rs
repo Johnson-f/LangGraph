@@ -49,7 +49,7 @@ impl Channel for EphemeralValue {
         if self.guard && values.len() != 1 {
             return Err(ChannelError::invalid_update(
                 self.key(),
-                "guard=true channel can receive only one value per superstep",
+                "EphemeralValue(guard=true) can receive only one value per step. Use guard=false if you want to store any one of multiple values.",
             ));
         }
 

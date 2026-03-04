@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::langgraph_rs::runtime::r#loop::LoopError;
+
 #[derive(Debug, Error)]
 pub enum GraphError {
     #[error("duplicate channel '{channel}'")]
@@ -18,6 +20,18 @@ pub enum GraphError {
     ConflictingConditionalRoute { from: String, branch: String },
     #[error("graph validation failed: {message}")]
     Validation { message: String },
+    #[error("unknown branch target '{target}' from node '{from_node}'")]
+    UnknownBranchTarget { from_node: String, target: String },
+    #[error("invalid conditional path result for node '{from_node}': {message}")]
+    InvalidConditionalPathResult { from_node: String, message: String },
+    #[error("invalid managed field '{field}': {message}")]
+    InvalidManagedField { field: String, message: String },
+    #[error("invalid schema field '{field}': {message}")]
+    InvalidSchemaField { field: String, message: String },
+    #[error("graph must have an entrypoint")]
+    MissingEntryPoint,
+    #[error("runtime execution failed: {0}")]
+    Loop(#[from] LoopError),
 }
 
 impl GraphError {

@@ -26,6 +26,17 @@ This folder exposes structured runtime stream events for loop and runner executi
   - task cache lifecycle events (`task_cache_miss`, `task_cache_hit`, `task_cache_stored`)
   - trait-based sync event delivery
   - in-memory event collector for tests and local debugging
+  - optional dual-mode parity emission via runtime IO mappers when
+    `LoopConfig.stream_parity_mode == DualPythonCompat`
+  - parity mode selection through `LoopConfig.parity_stream_modes`
+  - parity chunks for:
+    - `values`
+    - `updates`
+    - `tasks` (task + task_result payloads)
+    - `checkpoints`
+    - `debug` wrappers for task/task_result/checkpoint payloads
+    - `custom` (raw node custom events)
+    - `messages` (node message events as `[message, metadata]`)
 - Planned next:
   - async sink adapters
   - stream filtering/subscription policies by mode and namespace

@@ -23,8 +23,12 @@ This folder defines the canonical checkpoint contracts used by runtime and stora
 ### `id.rs`
 - Checkpoint identity helpers:
   - `next_checkpoint_id(clock_seq)`
+  - `next_uuid6_checkpoint_id(clock_seq)`
+  - `next_checkpoint_id_with_strategy(clock_seq, strategy)`
   - `now_timestamp_string()`
-- Uses monotonic millisecond ordering to keep IDs sortable.
+- Supports `CheckpointIdStrategy`:
+  - `LegacyMonotonic` (default)
+  - `Uuid6` (interop mode)
 
 ### `types.rs`
 - Shared checkpoint data model:
@@ -42,12 +46,22 @@ This folder defines the canonical checkpoint contracts used by runtime and stora
   - `MetadataMap`
 - Includes helper utilities:
   - `empty_checkpoint`
+  - `empty_checkpoint_with_config`
   - `copy_checkpoint`
   - `create_checkpoint`
+  - `create_checkpoint_with_config`
   - `get_checkpoint_id`
+  - `get_checkpoint_metadata`
   - `get_serializable_checkpoint_metadata`
+  - `deserialize_checkpoint_json`
+  - `normalize_checkpoint_for_read`
+  - `project_checkpoint_for_storage`
   - `write_idx_for_channel`
   - `is_excluded_metadata_key`
+- Compatibility policy:
+  - `CheckpointWireFormat` (`RustV1`, `PythonV2`, `PythonV4`)
+  - `CheckpointReadCompatibility` (default reads v1/v2/v4)
+  - `CheckpointCompatibilityPolicy` (`read_compat`, `write_format`, `id_strategy`)
 
 ### `saver.rs`
 - Defines `CheckpointSaver` trait with sync + async methods:
@@ -61,9 +75,13 @@ This folder defines the canonical checkpoint contracts used by runtime and stora
 ## Current Coverage
 - Implemented:
   - canonical checkpoint types and metadata model
+  - checkpoint read-compat normalization for Rust v1 + Python-like v2/v4
+  - opt-in write projection to Rust v1 / Python v2 / Python v4 formats
+  - configurable ID strategy (`legacy` default, `uuid6` optional)
   - write-index reservation mapping for special channels
   - checkpoint creation/copy helpers
+  - Python-style metadata merge/exclusion/sanitization + `writes` stripping
   - base saver contract with capability fallbacks
   - unit tests for ID monotonicity and key invariants
 - Planned next:
-  - concrete backend implementations in `checkpoint/memory`, `checkpoint/sqlite`, and `checkpoint/postgres`
+  - additional mixed-backend interop migration fixtures for long-term compatibility hardening

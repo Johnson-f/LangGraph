@@ -8,4 +8,6 @@ pub enum SchedulerError {
     Channel(#[from] ChannelError),
     #[error("failed to serialize send packet for task '{task_id}': {message}")]
     SendSerialization { task_id: String, message: String },
+    #[error("invalid tasks channel payload for channel '{channel}': {message}")]
+    InvalidTasksChannelPayload { channel: String, message: String },
 }

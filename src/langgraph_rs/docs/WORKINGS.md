@@ -17,18 +17,47 @@ The code module defines the fundamental graph abstractions without any provider-
 
 - Channels (core/channels)
 Channels are the state containers in the graph. They manage how data flows between nodes:
-* LastValue: Stores the most recent value, accepts one update per step
-* LastValueAfterFinish: Same but only exposes value after `finish()` is called
-* EphemeralValue: Clears on empty update (temporary state)
-* Topic: Append/accumulate semantics for multi-value publication 
-* NamedBarrierValue: Fan-in gate - only available when all named inputs are received
+"Channels are mailboxes with different rules on how they handle messages that nodes can read and write to for coordinating nodes in a graph."
+
+**Basic Value Channels:**
+* **LastValue**: Stores the most recent value, accepts one update per step
+* **LastValueAfterFinish**: Same but only exposes value after `finish()` is called
+* **AnyValue**: Similar to LastValue but clears on empty update (accepts last value from multiple updates)
+* **EphemeralValue**: Clears on empty update (temporary state), supports guard mode for single-update enforcement
+
+**Aggregation Channels:**
+* **BinaryOperatorAggregate**: Reduces multiple values using a custom binary operator (e.g., sum, append)
+  - Built-in: `add_numeric()` for numeric addition
+  - Custom: Pass any `Fn(&Value, &Value) -> Result<Value>` for custom reduction logic
+  - Supports `Overwrite` special value to replace accumulated state
+* **Topic**: Append/accumulate semantics for multi-value publication with flatten behavior
+
+**Synchronization Channels:**
+* **NamedBarrierValue**: Fan-in gate - only available when all named inputs are received
+* **NamedBarrierValueAfterFinish**: Same fan-in gate plus explicit `finish()` gating
+
+**Special Channels:**
+* **UntrackedValue**: Stores value but never persists to checkpoint (for temporary/sensitive data)
+  - `guard=true`: Enforces single value per step
+  - `guard=false`: Accepts multiple values, keeps last
 
 Each channel implements the `Channel` trait with operations:
-*  `get()` - retrieve current value
+* `get()` - retrieve current value
 * `update(values)` - apply new values, returns true if state changed 
 * `consume()` - mark as consumed (for trigger channels)
 * `finish()` - finalize state for the step
-* `checkpoint() / from_checkpoint()` - serialization for persistence 
+* `checkpoint() / from_checkpoint()` - serialization for persistence
+
+**Special Features:**
+* **Overwrite Mechanism**: Channels that support aggregation (like BinaryOperatorAggregate) can receive an `Overwrite` value that replaces the current state instead of aggregating:
+  ```rust
+  // Using Overwrite struct
+  Overwrite::new(json!(42)).into()
+  
+  // Using dict form
+  json!({"__overwrite__": 42})
+  ```
+  Only one Overwrite is allowed per superstep, and it ignores all subsequent values in that step. 
 
 - Graph Builder `core/graph`
 The `GraphBuilder` providers a fluent API to constrcut graphs:

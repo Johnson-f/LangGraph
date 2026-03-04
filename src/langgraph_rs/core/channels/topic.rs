@@ -87,7 +87,21 @@ impl Channel for Topic {
             ChannelError::invalid_checkpoint(self.key(), "expected array checkpoint")
         })?;
 
-        next.values = arr.clone();
+        let decoded = if arr.len() == 2 && arr[0].is_boolean() {
+            arr[1]
+                .as_array()
+                .ok_or_else(|| {
+                    ChannelError::invalid_checkpoint(
+                        self.key(),
+                        "legacy tuple-like checkpoint must contain array values at index 1",
+                    )
+                })?
+                .clone()
+        } else {
+            arr.clone()
+        };
+
+        next.values = decoded;
         Ok(Box::new(next))
     }
 }
@@ -106,5 +120,15 @@ mod tests {
             .unwrap();
 
         assert_eq!(channel.get().unwrap(), json!([1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn restores_legacy_tuple_like_checkpoint_shape() {
+        let channel = Topic::new("x", true);
+        let restored = channel
+            .from_checkpoint(Some(&json!([true, [1, 2, 3]])))
+            .unwrap();
+
+        assert_eq!(restored.get().unwrap(), json!([1, 2, 3]));
     }
 }

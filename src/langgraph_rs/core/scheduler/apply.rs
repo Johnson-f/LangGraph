@@ -5,11 +5,11 @@ use serde_json::Value;
 use crate::langgraph_rs::core::channels::Channel;
 use crate::langgraph_rs::core::types::ChannelName;
 
-use super::{SchedulerCheckpoint, SchedulerError, TaskWrites, TriggerToNodes};
+use super::{PUSH_WRITE_CHANNEL, SchedulerCheckpoint, SchedulerError, TaskWrites, TriggerToNodes};
 
 pub const RESERVED_WRITE_CHANNELS: &[&str] = &[
     "__no_writes__",
-    "__push__",
+    PUSH_WRITE_CHANNEL,
     "__resume__",
     "__interrupt__",
     "__return__",
@@ -155,6 +155,7 @@ mod tests {
     #[test]
     fn ignores_reserved_write_channels() {
         assert!(is_reserved_write_channel("__return__"));
+        assert!(is_reserved_write_channel("__pregel_push"));
         assert!(!is_reserved_write_channel("messages"));
     }
 

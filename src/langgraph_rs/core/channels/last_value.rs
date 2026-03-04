@@ -42,7 +42,7 @@ impl Channel for LastValue {
         if values.len() != 1 {
             return Err(ChannelError::invalid_update(
                 self.key(),
-                "can receive only one value per superstep",
+                "Can receive only one value per step. Use an Annotated key to handle multiple values.",
             ));
         }
 

@@ -1,0 +1,9 @@
+[package]
+name = "basic_samples"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+LangGraph = { path = "../.." }
+rig-core = "0.31.0"
+tokio = { version = "1", features = ["full"] }

@@ -83,6 +83,9 @@ mod tests {
                     task: &task,
                     step: 0,
                     recursion_limit: 10,
+                    attempt: 1,
+                    resuming: false,
+                    runtime: None,
                 },
             )
             .unwrap();
@@ -103,6 +106,9 @@ mod tests {
                     task: &task,
                     step: 0,
                     recursion_limit: 10,
+                    attempt: 1,
+                    resuming: false,
+                    runtime: None,
                 },
             )
             .unwrap_err();

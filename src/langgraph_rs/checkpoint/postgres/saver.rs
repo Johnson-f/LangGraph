@@ -7,7 +7,8 @@ use crate::langgraph_rs::{
     checkpoint::base::{
         ChannelVersions, Checkpoint, CheckpointConfig, CheckpointError, CheckpointMetadata,
         CheckpointSaver, CheckpointSource, CheckpointTuple, ListCheckpointsQuery, PendingWrite,
-        PruneStrategy, get_serializable_checkpoint_metadata, write_idx_for_channel,
+        PruneStrategy, deserialize_checkpoint_json, get_serializable_checkpoint_metadata,
+        project_checkpoint_for_storage, write_idx_for_channel,
     },
     core::types::{ChannelName, TaskId},
 };
@@ -178,7 +179,7 @@ impl CheckpointSaver for PostgresSaver {
                     FROM checkpoints
                     WHERE thread_id = $1
                       AND checkpoint_ns = $2
-                    ORDER BY checkpoint_id DESC
+                    ORDER BY ts DESC, checkpoint_id DESC
                     LIMIT 1
                     "#,
                     &[&config.thread_id, &config.checkpoint_ns],
@@ -199,11 +200,14 @@ impl CheckpointSaver for PostgresSaver {
         let metadata_json: String = row.get(2);
         let parent_checkpoint_id: Option<String> = row.get(3);
 
-        let checkpoint: Checkpoint = serde_json::from_str(&checkpoint_json).map_err(|err| {
-            CheckpointError::serialization(format!(
-                "failed to deserialize checkpoint '{checkpoint_id}': {err}"
-            ))
-        })?;
+        let mut tuple_config = config.clone();
+        tuple_config.checkpoint_id = Some(checkpoint_id.clone());
+        let checkpoint =
+            deserialize_checkpoint_json(&checkpoint_json, &tuple_config).map_err(|err| {
+                CheckpointError::serialization(format!(
+                    "failed to deserialize checkpoint '{checkpoint_id}': {err}"
+                ))
+            })?;
         let metadata: CheckpointMetadata = serde_json::from_str(&metadata_json).map_err(|err| {
             CheckpointError::serialization(format!(
                 "failed to deserialize metadata '{checkpoint_id}': {err}"
@@ -217,15 +221,13 @@ impl CheckpointSaver for PostgresSaver {
         )?;
 
         Ok(Some(CheckpointTuple {
-            config: CheckpointConfig::new(config.thread_id.clone())
-                .with_namespace(config.checkpoint_ns.clone())
-                .with_checkpoint_id(checkpoint_id),
+            config: tuple_config.clone(),
             checkpoint,
             metadata,
             parent_config: parent_checkpoint_id.map(|parent_checkpoint_id| {
-                CheckpointConfig::new(config.thread_id.clone())
-                    .with_namespace(config.checkpoint_ns.clone())
-                    .with_checkpoint_id(parent_checkpoint_id)
+                let mut parent = tuple_config.clone();
+                parent.checkpoint_id = Some(parent_checkpoint_id);
+                parent
             }),
             pending_writes,
         }))
@@ -238,7 +240,7 @@ impl CheckpointSaver for PostgresSaver {
                 r#"
                 SELECT thread_id, checkpoint_ns, checkpoint_id, checkpoint_json, metadata_json, parent_checkpoint_id
                 FROM checkpoints
-                ORDER BY thread_id ASC, checkpoint_ns ASC, checkpoint_id DESC
+                ORDER BY thread_id ASC, checkpoint_ns ASC, ts DESC, checkpoint_id DESC
                 "#,
                 &[],
             )
@@ -279,11 +281,20 @@ impl CheckpointSaver for PostgresSaver {
             let metadata_json: String = row.get(4);
             let parent_checkpoint_id: Option<String> = row.get(5);
 
-            let checkpoint: Checkpoint = serde_json::from_str(&checkpoint_json).map_err(|err| {
-                CheckpointError::serialization(format!(
-                    "failed to deserialize checkpoint '{checkpoint_id}' during list: {err}"
-                ))
-            })?;
+            let mut tuple_config = query
+                .config
+                .clone()
+                .unwrap_or_else(|| CheckpointConfig::new(thread_id.clone()));
+            tuple_config.thread_id = thread_id.clone();
+            tuple_config.checkpoint_ns = checkpoint_ns.clone();
+            tuple_config.checkpoint_id = Some(checkpoint_id.clone());
+
+            let checkpoint =
+                deserialize_checkpoint_json(&checkpoint_json, &tuple_config).map_err(|err| {
+                    CheckpointError::serialization(format!(
+                        "failed to deserialize checkpoint '{checkpoint_id}' during list: {err}"
+                    ))
+                })?;
             let metadata: CheckpointMetadata =
                 serde_json::from_str(&metadata_json).map_err(|err| {
                     CheckpointError::serialization(format!(
@@ -299,15 +310,13 @@ impl CheckpointSaver for PostgresSaver {
                 Self::load_pending_writes(&mut client, &thread_id, &checkpoint_ns, &checkpoint_id)?;
 
             tuples.push(CheckpointTuple {
-                config: CheckpointConfig::new(thread_id.clone())
-                    .with_namespace(checkpoint_ns.clone())
-                    .with_checkpoint_id(checkpoint_id),
+                config: tuple_config.clone(),
                 checkpoint,
                 metadata,
                 parent_config: parent_checkpoint_id.map(|parent_checkpoint_id| {
-                    CheckpointConfig::new(thread_id.clone())
-                        .with_namespace(checkpoint_ns.clone())
-                        .with_checkpoint_id(parent_checkpoint_id)
+                    let mut parent = tuple_config.clone();
+                    parent.checkpoint_id = Some(parent_checkpoint_id);
+                    parent
                 }),
                 pending_writes,
             });
@@ -336,12 +345,12 @@ impl CheckpointSaver for PostgresSaver {
         let parent_checkpoint_id = config.checkpoint_id.clone();
         let checkpoint_id = checkpoint.id.clone();
 
-        let mut checkpoint = checkpoint;
+        let mut checkpoint = project_checkpoint_for_storage(checkpoint, config);
         for (channel_name, version) in new_versions {
             checkpoint.channel_versions.insert(channel_name, version);
         }
 
-        let metadata = get_serializable_checkpoint_metadata(&metadata);
+        let metadata = get_serializable_checkpoint_metadata(config, &metadata);
         let checkpoint_json = serde_json::to_string(&checkpoint).map_err(|err| {
             CheckpointError::serialization(format!(
                 "failed to serialize checkpoint '{checkpoint_id}': {err}"
@@ -410,9 +419,11 @@ impl CheckpointSaver for PostgresSaver {
             CheckpointError::storage(format!("failed to commit put transaction: {err}"))
         })?;
 
-        Ok(CheckpointConfig::new(thread_id)
-            .with_namespace(checkpoint_ns)
-            .with_checkpoint_id(checkpoint_id))
+        let mut next_config = config.clone();
+        next_config.thread_id = thread_id;
+        next_config.checkpoint_ns = checkpoint_ns;
+        next_config.checkpoint_id = Some(checkpoint_id);
+        Ok(next_config)
     }
 
     fn put_writes(

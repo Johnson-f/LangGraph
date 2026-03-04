@@ -1,4 +1,2 @@
 /target
-rig/
-langgraph/
-langchain-rust/
+samples/basic_samples/target
